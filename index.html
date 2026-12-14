@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>焊接變形模擬 Welding Distortion — Rosenthal 熱源與固有應變</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:#16110e;color:#f2e9e2}
+header{padding:22px 16px 6px;max-width:1120px;margin:auto}h1{margin:0;font-size:clamp(23px,5vw,36px)}h1 span{color:#ff8c42}
+.sub{color:#bfae9f;line-height:1.7;margin:8px 0 0}.wrap{max-width:1120px;margin:auto;padding:12px 16px 34px;display:grid;gap:14px}
+.card{background:#211a15;border:1px solid #3a2d22;border-radius:14px;padding:16px}
+.grid{display:grid;gap:14px}@media(min-width:880px){.grid{grid-template-columns:340px 1fr}}
+label{display:block;font-size:13px;color:#bfae9f;margin:12px 0 4px}label b{color:#f2e9e2;float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:#ff8c42}select{width:100%;padding:9px;border-radius:8px;background:#16110e;color:#f2e9e2;border:1px solid #4a3828}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+button{flex:1 1 auto;padding:11px 12px;border-radius:10px;border:1px solid #4a3828;background:#2b211a;color:#f2e9e2;font-size:15px;cursor:pointer}
+button.primary{background:#ff8c42;color:#2a1400;border-color:#ff8c42;font-weight:700}
+canvas{width:100%;height:auto;display:block;background:#100c09;border:1px solid #3a2d22;border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px}
+.stat{background:#16110e;border:1px solid #3a2d22;border-radius:10px;padding:10px}.stat .k{font-size:12px;color:#bfae9f}.stat .v{font-size:19px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}.stat .u{font-size:12px;color:#bfae9f;font-weight:400}
+.note{color:#bfae9f;line-height:1.75;font-size:14px}.note b{color:#f2e9e2}code{background:#16110e;padding:1px 6px;border-radius:5px;color:#ffb37a}
+#status{color:#ffb37a;min-height:1.4em;font-size:14px;line-height:1.65}
+.warn{color:#ffd24b}.bad{color:#ff7a7a}.good{color:#9be15d}
+footer{max-width:1120px;margin:auto;padding:0 16px 30px;color:#8d7c6c;font-size:13px;line-height:1.7}
+h2{margin-top:0;font-size:18px}
+</style></head><body>
+<header><h1>焊接變形模擬 <span>Welding Distortion</span></h1>
+<p class="sub">Rosenthal 移動熱源解析解：厚板用三維點熱源、薄板用二維線熱源（含 Bessel 函數 K₀），
+算出溫度場、探測點熱循環、冷卻時間 t<sub>8/5</sub> 與熱影響區（HAZ）寬度；
+再以<b>固有應變（inherent strain）</b>法估對接／T 形接頭的角變形、橫向與縱向收縮。
+調整電流、電壓、速度看熱輸入如何同時影響 HAZ 硬化風險與變形量——兩者常常互相拉扯。</p></header>
+<div class="wrap">
+<div class="grid">
+<section class="card">
+<label for="selJoint">接頭型式</label>
+<select id="selJoint">
+<option value="butt">對接接頭 Butt（單面 V 形坡口）</option>
+<option value="tee">T 形接頭 Tee（雙面角焊）</option>
+</select>
+<label for="selMat">母材</label>
+<select id="selMat">
+<option value="carbon">碳鋼（SM490 類）</option>
+<option value="stainless">不鏽鋼 304</option>
+<option value="aluminum">鋁合金 5083</option>
+</select>
+<label>焊接電流 <b><span id="vAmp">180</span> A</b></label>
+<input type="range" id="rngAmp" min="60" max="400" step="5" value="180">
+<label>電弧電壓 <b><span id="vVolt">24</span> V</b></label>
+<input type="range" id="rngVolt" min="14" max="40" step="0.5" value="24">
+<label>焊接速度 <b><span id="vSpeed">6</span> mm/s</b></label>
+<input type="range" id="rngSpeed" min="1.5" max="20" step="0.5" value="6">
+<label>板厚 <b><span id="vThick">8</span> mm</b></label>
+<input type="range" id="rngThick" min="2" max="30" step="0.5" value="8">
+<label>預熱／層間溫度 <b><span id="vPre">20</span> °C</b></label>
+<input type="range" id="rngPre" min="20" max="300" step="10" value="20">
+<label>焊道數 <b><span id="vPass">1</span></b></label>
+<input type="range" id="rngPass" min="1" max="8" step="1" value="1">
+<label>探測點距焊道中心 <b><span id="vProbe">6</span> mm</b></label>
+<input type="range" id="rngProbe" min="1" max="30" step="0.5" value="6">
+<div class="btns">
+<button id="btnPlay" class="primary">▶ 電弧移動動畫</button>
+<button id="btnPresetLow">低熱輸入</button>
+<button id="btnPresetHigh">高熱輸入</button>
+</div>
+<p id="status"></p>
+</section>
+<section class="card">
+<canvas id="board" width="720" height="430"></canvas>
+<p class="note" style="margin:8px 0 0">俯視溫度場（準穩態，電弧向右移動）：白熱＝熔融區，橘紅＝HAZ（超過相變／軟化溫度），虛線＝探測點軌跡。</p>
+<div class="stats" style="margin-top:12px">
+<div class="stat"><div class="k">熱輸入 H</div><div class="v" id="stHeat">–</div></div>
+<div class="stat"><div class="k">冷卻時間 t8/5</div><div class="v" id="stT85">–</div></div>
+<div class="stat"><div class="k">HAZ 半寬</div><div class="v" id="stHaz">–</div></div>
+<div class="stat"><div class="k">熔融半寬</div><div class="v" id="stFus">–</div></div>
+<div class="stat"><div class="k">探測點峰值溫度</div><div class="v" id="stPeak">–</div></div>
+<div class="stat"><div class="k">角變形</div><div class="v" id="stAngle">–</div></div>
+<div class="stat"><div class="k">橫向收縮</div><div class="v" id="stTrans">–</div></div>
+<div class="stat"><div class="k">縱向收縮（300 mm）</div><div class="v" id="stLong">–</div></div>
+</div>
+<canvas id="chart" width="720" height="240" style="margin-top:12px"></canvas>
+<p class="note" style="margin:6px 0 0">探測點熱循環：溫度對時間（電弧通過瞬間 t=0），水平線為 800／500 °C（t<sub>8/5</sub> 區間）與相變溫度。</p>
+<canvas id="section" width="720" height="260" style="margin-top:12px"></canvas>
+<p class="note" style="margin:6px 0 0">接頭橫截面變形示意（誇大顯示，虛線為焊前形狀）。</p>
+</section>
+</div>
+<section class="card note"><h2 style="color:#f2e9e2">模型說明</h2>
+<p><b>Rosenthal 解：</b>準穩態移動座標 ξ=x−vt。厚板三維點熱源
+<code>T−T₀ = Q/(2πkR)·exp(−vξ/2α)</code>；薄板二維線熱源
+<code>T−T₀ = Q/(2πkd)·exp(−vξ/2α)·K₀(vr/2α)</code>，K₀ 以級數／漸近式實作。
+以相對板厚判準自動選用 2D／3D。假設：物性常數、無熔池對流、無相變潛熱、半無限體——近焊道溫度會被高估，熔融邊界僅供參考。</p>
+<p><b>t<sub>8/5</sub>：</b>厚板 <code>t=(H/2πk)[1/(500−T₀)−1/(800−T₀)]</code>；
+薄板 <code>t=(1/4πkρc)(H/d)²[1/(500−T₀)²−1/(800−T₀)²]</code>。t<sub>8/5</sub> 太短 → HAZ 硬化、冷裂風險；
+太長 → 晶粒粗化、韌性下降（碳鋼粗略參考區間約 5–30 s，依鋼種而異）。</p>
+<p><b>固有應變變形：</b>峰值溫度超過降伏驟降溫度（約 600 °C，鋁約 250 °C）的塑性區寬度 b<sub>p</sub> 內，
+固有應變 ε*≈α·ΔT<sub>y</sub>。橫向收縮 ≈ ε*·2b<sub>p</sub>；角變形由板面與板底塑性區寬度差造成
+<code>θ≈ε*·2(b<sub>p,top</sub>−b<sub>p,bottom</sub>)/d</code>；縱向收縮以收縮力對板寬平衡估計。
+多道焊以 √n 累積、T 形接頭雙面角焊部分抵消角變形。此為數量級估算，實際變形受拘束條件影響極大。</p></section>
+</div>
+<footer>免責聲明：本頁為教學用途的簡化解析模型（Rosenthal 常物性假設＋固有應變估算），未考慮熔池流動、
+相變、拘束度、焊接順序與殘留應力重分布；不可取代焊接程序檢定（WPS/PQR）、有限元素熱彈塑性分析或實焊試片量測。
+所有計算皆在本機瀏覽器完成，不蒐集資料。</footer>
+<script>
+"use strict";
+/* ================= Bessel K0 ================= */
+function besselK0(x){
+  if(x<=0)return Infinity;
+  if(x<4){ /* series: K0 = -(ln(x/2)+gamma) I0(x) + sum H_k (x^2/4)^k/(k!^2) */
+    const t=x*x/4;let i0=1,term=1,sum=0,H=0;
+    for(let k=1;k<80;k++){term*=t/(k*k);i0+=term;H+=1/k;sum+=H*term;
+      if(term<1e-17)break;}
+    return -(Math.log(x/2)+0.5772156649015329)*i0+sum;
+  }
+  /* asymptotic expansion with optimal truncation (stop before terms grow) */
+  let s=1,term=1;
+  for(let k=1;k<=12;k++){const next=term*(-(2*k-1)*(2*k-1))/(k*8*x);
+    if(Math.abs(next)>Math.abs(term))break;term=next;s+=term;}
+  return Math.sqrt(Math.PI/(2*x))*Math.exp(-x)*s;
+}
+/* ================= materials ================= */
+/* k W/(m K), rhoC J/(m^3 K), alphaT 1/K, temps C, E GPa, yield MPa */
+const MATERIALS={
+  carbon:{name:"碳鋼",k:42,rhoC:4.6e6,alphaT:13e-6,Tmelt:1500,Ttrans:727,TyieldDrop:600,
+    E:200,yield:355,eff:0.8},
+  stainless:{name:"不鏽鋼304",k:16,rhoC:4.0e6,alphaT:17e-6,Tmelt:1450,Ttrans:800,TyieldDrop:600,
+    E:193,yield:290,eff:0.8},
+  aluminum:{name:"鋁合金5083",k:130,rhoC:2.6e6,alphaT:24e-6,Tmelt:620,Ttrans:300,TyieldDrop:250,
+    E:70,yield:215,eff:0.75},
+};
+function thermalDiffusivity(mat){return mat.k/mat.rhoC;} /* m^2/s */
+/* heat input per unit length H = eta V I / v  (J/mm), v in mm/s */
+function heatInputPerLength(volts,amps,speedMmS,eff){return eff*volts*amps/speedMmS;}
+/* relative plate thickness criterion: tau = d*sqrt(rhoC*(800-T0)/H_SI); >~0.75 thick(3D) */
+function relativeThickness(dMm,HJmm,mat,T0){
+  const d=dMm/1000,H=HJmm*1000;
+  return d*Math.sqrt(mat.rhoC*Math.max(1,800-T0)/H);
+}
+function isThickPlate(dMm,HJmm,mat,T0){return relativeThickness(dMm,HJmm,mat,T0)>=0.75;}
+/* t8/5 analytic (s). H in J/mm, d in mm. */
+function t85Thick(HJmm,mat,T0){
+  const H=HJmm*1000;
+  return H/(2*Math.PI*mat.k)*(1/(500-T0)-1/(800-T0));
+}
+function t85Thin(HJmm,dMm,mat,T0){
+  const H=HJmm*1000,d=dMm/1000;
+  return 1/(4*Math.PI*mat.k*mat.rhoC)*Math.pow(H/d,2)*
+    (1/Math.pow(500-T0,2)-1/Math.pow(800-T0,2));
+}
+function coolingT85(HJmm,dMm,mat,T0){
+  if(T0>=500)return Infinity;
+  return isThickPlate(dMm,HJmm,mat,T0)?t85Thick(HJmm,mat,T0):t85Thin(HJmm,dMm,mat,T0);
+}
+/* ================= Rosenthal temperature field ================= */
+/* params p: {mat, Q (W net), v (mm/s), d (mm), T0, thick}
+   coordinates xi,y,z in mm relative to arc (xi>0 ahead of arc), z depth from surface */
+function rosenthalTemp(p,xi,y,z){
+  const mat=p.mat,alpha=thermalDiffusivity(mat)*1e6; /* mm^2/s */
+  const v=p.v;
+  if(p.thick){
+    const R=Math.sqrt(xi*xi+y*y+z*z);
+    if(R<1e-9)return Infinity;
+    const kMm=mat.k/1000; /* W/(mm K) */
+    return p.T0+p.Q/(2*Math.PI*kMm*R)*Math.exp(-v*(xi+R)/(2*alpha));
+  }
+  const r=Math.sqrt(xi*xi+y*y);
+  if(r<1e-9)return Infinity;
+  const kMm=mat.k/1000;
+  return p.T0+p.Q/(2*Math.PI*kMm*p.d)*Math.exp(-v*xi/(2*alpha))*besselK0(v*r/(2*alpha));
+}
+/* peak temperature at transverse distance y, depth z: maximise over xi (golden section) */
+function peakTemp(p,y,z){
+  let a=-160,b=30;
+  const f=xi=>rosenthalTemp(p,xi,y,z);
+  const gr=(Math.sqrt(5)-1)/2;
+  let c=b-gr*(b-a),d=a+gr*(b-a),fc=f(c),fd=f(d);
+  for(let i=0;i<90;i++){
+    if(fc<fd){a=c;c=d;fc=fd;d=a+gr*(b-a);fd=f(d);}
+    else{b=d;d=c;fd=fc;c=b-gr*(b-a);fc=f(c);}
+  }
+  const xi=(a+b)/2;
+  return{temp:f(xi),xi};
+}
+/* half-width where peak temp >= Tcrit (bisection on y), 0 if even centre below */
+function isothermHalfWidth(p,Tcrit,z){
+  if(peakTemp(p,0.05,z).temp<Tcrit)return 0;
+  let lo=0.05,hi=200;
+  if(peakTemp(p,hi,z).temp>=Tcrit)return hi;
+  for(let i=0;i<42;i++){const mid=(lo+hi)/2;
+    if(peakTemp(p,mid,z).temp>=Tcrit)lo=mid;else hi=mid;}
+  return lo;
+}
+/* thermal cycle at (y,z): samples {t (s, 0 = arc abeam), T} */
+function thermalCycle(p,y,z,tMin,tMax,n){
+  const out=[];
+  for(let i=0;i<=n;i++){const t=tMin+(tMax-tMin)*i/n;
+    out.push({t,T:rosenthalTemp(p,-p.v*t,y,z)});}
+  return out;
+}
+/* time above Tcrit and measured t8/5 from the cycle at (y,z), numeric */
+function cycleMetrics(p,y,z){
+  const cyc=thermalCycle(p,y,z,-3,60,1400);
+  let peak=-1e9,tPeak=0;
+  for(const s of cyc)if(s.T>peak){peak=s.T;tPeak=s.t;}
+  const cross=(Tcrit,after)=>{ /* first crossing time after tPeak going down / up */
+    for(let i=1;i<cyc.length;i++){
+      const a=cyc[i-1],b=cyc[i];
+      if(after&&a.t<tPeak)continue;
+      if((a.T-Tcrit)*(b.T-Tcrit)<=0&&a.T!==b.T)
+        return a.t+(b.t-a.t)*(Tcrit-a.T)/(b.T-a.T);
+    }return null;};
+  let above=0;
+  const tUp=cross(p.mat.Ttrans,false),tDown=cross(p.mat.Ttrans,true);
+  if(tUp!==null&&tDown!==null&&peak>=p.mat.Ttrans)above=tDown-tUp;
+  const t8=cross(800,true),t5=cross(500,true);
+  return{peak,tPeak,timeAboveTrans:above,
+    t85Numeric:(t8!==null&&t5!==null&&peak>=800)?t5-t8:null};
+}
+/* ================= inherent-strain distortion ================= */
+function analyze(o){
+  const mat=typeof o.material==="string"?MATERIALS[o.material]:o.material;
+  const H=heatInputPerLength(o.volts,o.amps,o.speed,mat.eff); /* J/mm */
+  const Q=mat.eff*o.volts*o.amps; /* W */
+  const thick=isThickPlate(o.thickness,H,mat,o.preheat);
+  const p={mat,Q,v:o.speed,d:o.thickness,T0:o.preheat,thick};
+  const t85=coolingT85(H,o.thickness,mat,o.preheat);
+  const hazHalf=isothermHalfWidth(p,mat.Ttrans,0);
+  const fusionHalf=isothermHalfWidth(p,mat.Tmelt,0);
+  const probe=peakTemp(p,o.probeY,0);
+  const cyc=cycleMetrics(p,o.probeY,0);
+  /* plastic zone half-widths at top and bottom faces */
+  const bpTop=isothermHalfWidth(p,mat.TyieldDrop,0);
+  const bpBottom=thick?isothermHalfWidth(p,mat.TyieldDrop,o.thickness):bpTop;
+  /* Single-sided groove concentrates shrinkage near the top face even when the
+     thermal field is through-thickness uniform (thin regime): taper the
+     effective bottom plastic width. Thick plates already get this from z=d. */
+  const taper=thick?0.85:Math.max(0.3,Math.min(0.75,0.25+o.thickness/40));
+  const bpBottomEff=bpBottom*taper;
+  /* inherent strain magnitude: thermal strain up to a capped peak temperature
+     (near the fusion line the accumulated plastic strain approaches alpha*Tmelt) */
+  const epsStar=Math.min(0.018,mat.alphaT*(Math.min(mat.Tmelt,1050)-o.preheat));
+  const passes=o.passes||1,passFactor=Math.sqrt(passes);
+  let transverse,angleRad;
+  if(o.joint==="tee"){
+    /* double fillet: shrinkage shared with web, angular distortion partly cancels */
+    transverse=epsStar*2*bpTop*0.8*passFactor;
+    angleRad=epsStar*2*Math.max(0,bpTop-bpBottomEff)/o.thickness*0.55*passFactor
+      +epsStar*bpTop/o.thickness*0.18*passFactor;
+  }else{
+    transverse=epsStar*2*bpTop*passFactor;
+    angleRad=epsStar*2*Math.max(0,bpTop-bpBottomEff)/o.thickness*passFactor;
+  }
+  /* longitudinal: shrinkage force balance over plate width W=300mm, length 300mm */
+  const plateW=300,plateL=300;
+  const longStrain=epsStar*Math.min(1,2*bpTop/plateW)*passFactor;
+  const longitudinal=longStrain*plateL;
+  /* residual stress estimate capped at yield */
+  const residStress=Math.min(mat.yield,mat.E*1000*epsStar*0.55);
+  return{mat,H,Q,thick,t85,hazHalf,fusionHalf,probePeak:probe.temp,probeXi:probe.xi,
+    cycle:cyc,bpTop,bpBottom,epsStar,transverse,angleRad,angleDeg:angleRad*180/Math.PI,
+    longitudinal,residStress,params:p,bpBottomEff,
+    relThick:relativeThickness(o.thickness,H,mat,o.preheat)};
+}
+function riskReport(a,o){
+  const msgs=[];
+  if(a.mat===MATERIALS.carbon){
+    if(a.t85<5)msgs.push({level:"bad",text:"t8/5 過短（"+a.t85.toFixed(1)+" s）：HAZ 硬化、氫致冷裂風險高，考慮預熱或提高熱輸入。"});
+    else if(a.t85>30)msgs.push({level:"warn",text:"t8/5 偏長（"+a.t85.toFixed(1)+" s）：HAZ 晶粒粗化、韌性可能下降。"});
+    else msgs.push({level:"good",text:"t8/5 在碳鋼粗略參考區間（5–30 s）內。"});
+  }
+  if(a.angleDeg>3)msgs.push({level:"bad",text:"角變形 "+a.angleDeg.toFixed(1)+"° 偏大：考慮雙面焊、反變形預置或降低熱輸入。"});
+  else if(a.angleDeg>1.2)msgs.push({level:"warn",text:"角變形 "+a.angleDeg.toFixed(1)+"° 需注意公差，建議預置反變形。"});
+  else msgs.push({level:"good",text:"角變形 "+a.angleDeg.toFixed(2)+"° 較小。"});
+  if(a.fusionHalf<=0)msgs.push({level:"bad",text:"模型預測表面未達熔點：熱輸入不足，有未熔合風險（或需檢查參數）。"});
+  if(o.thickness>=12&&o.passes===1)msgs.push({level:"warn",text:"厚板單道焊：實務通常需多道次與坡口設計，本模型僅供數量級參考。"});
+  return msgs;
+}
+/* ================= UI ================= */
+const $=id=>document.getElementById(id);
+let analysis=null,playing=false,arcX=-60,lastTs=0;
+function readOpts(){return{joint:$("selJoint").value,material:$("selMat").value,
+  amps:+$("rngAmp").value,volts:+$("rngVolt").value,speed:+$("rngSpeed").value,
+  thickness:+$("rngThick").value,preheat:+$("rngPre").value,passes:+$("rngPass").value,
+  probeY:+$("rngProbe").value};}
+function ctxOf(id){try{const c=$(id);return c&&c.getContext?c.getContext("2d"):null;}catch(e){return null;}}
+function tempColor(T,mat){
+  if(T>=mat.Tmelt)return "#ffffff";
+  const stops=[[20,[38,44,54]],[200,[90,40,70]],[450,[170,45,35]],[727,[235,95,30]],
+    [1000,[250,170,45]],[1300,[255,225,140]],[1500,[255,255,255]]];
+  for(let i=1;i<stops.length;i++)if(T<=stops[i][0]){
+    const[t0,c0]=stops[i-1],[t1,c1]=stops[i],f=(T-t0)/(t1-t0);
+    return "rgb("+c0.map((v,k)=>Math.round(v+(c1[k]-v)*f)).join(",")+")";}
+  return "#ffffff";
+}
+function drawField(){
+  const cv=$("board"),ctx=ctxOf("board");if(!ctx||!analysis)return;
+  const p=analysis.params,mat=analysis.mat,o=readOpts();
+  const GX=180,GY=108,cw=cv.width/GX,ch=cv.height/GY;
+  for(let gy=0;gy<GY;gy++)for(let gx=0;gx<GX;gx++){
+    const x=-95+190*gx/(GX-1),y=-58+116*gy/(GY-1);
+    const T=rosenthalTemp(p,x-arcX,y,0);
+    ctx.fillStyle=tempColor(Math.min(T,mat.Tmelt),mat);
+    ctx.fillRect(gx*cw,(GY-1-gy)*ch,cw+0.7,ch+0.7);
+  }
+  const X=x=>(x+95)/190*cv.width,Y=y=>cv.height-(y+58)/116*cv.height;
+  /* weld seam + HAZ boundary lines */
+  ctx.strokeStyle="rgba(255,255,255,.55)";ctx.setLineDash([5,5]);ctx.lineWidth=1;
+  for(const yy of[analysis.hazHalf,-analysis.hazHalf]){
+    ctx.beginPath();ctx.moveTo(X(-95),Y(yy));ctx.lineTo(X(arcX),Y(yy));ctx.stroke();}
+  ctx.setLineDash([]);
+  ctx.strokeStyle="rgba(255,255,255,.8)";
+  ctx.beginPath();ctx.moveTo(X(-95),Y(0));ctx.lineTo(X(arcX),Y(0));ctx.stroke();
+  /* probe trajectory + point */
+  ctx.strokeStyle="#4be0c3";ctx.setLineDash([3,4]);
+  ctx.beginPath();ctx.moveTo(X(-95),Y(o.probeY));ctx.lineTo(X(95),Y(o.probeY));ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle="#4be0c3";ctx.beginPath();
+  ctx.arc(X(0),Y(o.probeY),5,0,7);ctx.fill();
+  ctx.fillStyle="#fff";ctx.font="12px system-ui";
+  ctx.fillText("探測點 y="+o.probeY+" mm",X(0)+9,Y(o.probeY)-6);
+  /* arc */
+  const grad=ctx.createRadialGradient(X(arcX),Y(0),1,X(arcX),Y(0),26);
+  grad.addColorStop(0,"rgba(255,255,255,.95)");grad.addColorStop(0.35,"rgba(255,210,110,.75)");
+  grad.addColorStop(1,"rgba(255,140,66,0)");
+  ctx.fillStyle=grad;ctx.beginPath();ctx.arc(X(arcX),Y(0),26,0,7);ctx.fill();
+  ctx.fillStyle="#fff";ctx.fillText("電弧 → "+o.speed+" mm/s",X(arcX)-24,Y(0)-34);
+  ctx.fillStyle="rgba(255,255,255,.85)";
+  ctx.fillText("HAZ 半寬 "+analysis.hazHalf.toFixed(1)+" mm（虛線）",12,18);
+  ctx.fillText(analysis.thick?"厚板 3D 點熱源":"薄板 2D 線熱源（K₀）",12,cv.height-12);
+}
+function drawChart(){
+  const cv=$("chart"),ctx=ctxOf("chart");if(!ctx||!analysis)return;
+  const o=readOpts(),mat=analysis.mat;
+  ctx.clearRect(0,0,cv.width,cv.height);
+  const cyc=thermalCycle(analysis.params,o.probeY,0,-2.5,45,420);
+  const tMax=45,Tmax=Math.max(900,Math.min(1600,analysis.probePeak*1.15));
+  const X=t=>44+(cv.width-58)*(t+2.5)/(tMax+2.5),Y=T=>cv.height-28-(cv.height-48)*T/Tmax;
+  ctx.strokeStyle="#4a3828";ctx.strokeRect(44,12,cv.width-58,cv.height-40);
+  ctx.font="12px system-ui";
+  for(const[Tc,label,color]of[[800,"800°C","#ffd24b"],[500,"500°C","#ffd24b"],
+      [mat.Ttrans,"相變/軟化 "+mat.Ttrans+"°C","#ff8c42"],[mat.Tmelt,"熔點","#ffffff"]]){
+    if(Tc>Tmax)continue;
+    ctx.strokeStyle=color;ctx.setLineDash([4,4]);ctx.beginPath();
+    ctx.moveTo(X(-2.5),Y(Tc));ctx.lineTo(X(tMax),Y(Tc));ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle=color;ctx.fillText(label,48,Y(Tc)-4);
+  }
+  ctx.strokeStyle="#4be0c3";ctx.lineWidth=2.4;ctx.beginPath();
+  cyc.forEach((s,i)=>{const xx=X(s.t),yy=Y(Math.min(s.T,Tmax));
+    i?ctx.lineTo(xx,yy):ctx.moveTo(xx,yy);});
+  ctx.stroke();ctx.lineWidth=1;
+  ctx.fillStyle="#bfae9f";
+  ctx.fillText("峰值 "+Math.round(analysis.probePeak)+" °C",X(analysis.cycle.tPeak)+8,Y(Math.min(analysis.probePeak,Tmax))-6);
+  ctx.fillText("t (s)，0 = 電弧正對探測點",cv.width-190,cv.height-10);
+  ctx.fillText("t8/5 = "+(isFinite(analysis.t85)?analysis.t85.toFixed(1):"∞")+" s",cv.width-150,24);
+}
+function drawSection(){
+  const cv=$("section"),ctx=ctxOf("section");if(!ctx||!analysis)return;
+  const o=readOpts();ctx.clearRect(0,0,cv.width,cv.height);
+  const cx=cv.width/2,cy=cv.height*0.58;
+  const ex=Math.min(6,Math.max(1.5,4/Math.max(0.4,analysis.angleDeg))); /* exaggeration */
+  const ang=Math.min(0.5,analysis.angleRad*ex);
+  const plate=(x0,y0,len,th,rot,color)=>{
+    ctx.save();ctx.translate(x0,y0);ctx.rotate(rot);
+    ctx.fillStyle=color;ctx.strokeStyle="#0f0b08";
+    ctx.fillRect(0,-th/2,len,th);ctx.strokeRect(0,-th/2,len,th);ctx.restore();};
+  const th=Math.max(10,Math.min(46,o.thickness*2.6));
+  ctx.strokeStyle="rgba(255,255,255,.4)";ctx.setLineDash([5,5]);
+  if(o.joint==="butt"){
+    ctx.strokeRect(cx-260,cy-th/2,520,th);
+    plate(cx,cy,260,th,-ang/2,"#8a6a4f");
+    plate(cx,cy,-260,th,ang/2,"#7a5c42");
+    ctx.setLineDash([]);
+    ctx.fillStyle="#ffb37a";ctx.beginPath();
+    ctx.moveTo(cx-16,cy-th/2);ctx.lineTo(cx+16,cy-th/2);ctx.lineTo(cx,cy+th/2);ctx.closePath();ctx.fill();
+    ctx.fillStyle="#f2e9e2";ctx.font="13px system-ui";
+    ctx.fillText("對接角變形 θ = "+analysis.angleDeg.toFixed(2)+"°（誇大 ×"+ex.toFixed(1)+"）",cx-150,34);
+    ctx.fillText("橫向收縮 "+analysis.transverse.toFixed(2)+" mm",cx-150,cv.height-18);
+  }else{
+    ctx.strokeRect(cx-260,cy-th/2,520,th);
+    ctx.strokeRect(cx-th/2,cy-150,th,150);
+    plate(cx,cy,260,th,-ang,"#8a6a4f");
+    plate(cx,cy,-260,th,ang,"#7a5c42");
+    ctx.fillStyle="#6d5138";ctx.fillRect(cx-th/2,cy-150,th,150);
+    ctx.strokeStyle="#0f0b08";ctx.strokeRect(cx-th/2,cy-150,th,150);
+    ctx.setLineDash([]);
+    ctx.fillStyle="#ffb37a";
+    for(const s of[-1,1]){ctx.beginPath();
+      ctx.moveTo(cx+s*th/2,cy-th/2);ctx.lineTo(cx+s*(th/2+20),cy-th/2);
+      ctx.lineTo(cx+s*th/2,cy-th/2-20);ctx.closePath();ctx.fill();}
+    ctx.fillStyle="#f2e9e2";ctx.font="13px system-ui";
+    ctx.fillText("T 形接頭翼板角變形 θ = "+analysis.angleDeg.toFixed(2)+"°（誇大 ×"+ex.toFixed(1)+"）",cx-170,34);
+    ctx.fillText("橫向收縮 "+analysis.transverse.toFixed(2)+" mm",cx-170,cv.height-18);
+  }
+}
+function render(){
+  const o=readOpts();analysis=analyze(o);
+  const a=analysis;
+  $("stHeat").innerHTML=(a.H/1000).toFixed(2)+'<span class="u"> kJ/mm</span>';
+  $("stT85").innerHTML=(isFinite(a.t85)?a.t85.toFixed(1):"∞")+'<span class="u"> s</span>';
+  $("stHaz").innerHTML=a.hazHalf.toFixed(1)+'<span class="u"> mm</span>';
+  $("stFus").innerHTML=a.fusionHalf.toFixed(1)+'<span class="u"> mm</span>';
+  $("stPeak").innerHTML=Math.round(a.probePeak)+'<span class="u"> °C</span>';
+  $("stAngle").innerHTML=a.angleDeg.toFixed(2)+'<span class="u"> °</span>';
+  $("stTrans").innerHTML=a.transverse.toFixed(2)+'<span class="u"> mm</span>';
+  $("stLong").innerHTML=a.longitudinal.toFixed(2)+'<span class="u"> mm</span>';
+  $("status").innerHTML=riskReport(a,o).map(m=>
+    '<span class="'+m.level+'">'+(m.level==="good"?"✓":m.level==="warn"?"⚠":"✕")+" "+m.text+"</span>").join("<br>");
+  drawField();drawChart();drawSection();
+}
+function tick(ts){
+  if(!playing)return;
+  const dt=Math.min(0.05,(ts-lastTs)/1000||0.016);lastTs=ts;
+  arcX+=readOpts().speed*dt*2.2;
+  if(arcX>85)arcX=-85;
+  drawField();
+  if(typeof requestAnimationFrame==="function")requestAnimationFrame(tick);
+  else setTimeout(()=>tick(Date.now()),33);
+}
+function bind(){
+  const sync=()=>{$("vAmp").textContent=$("rngAmp").value;$("vVolt").textContent=$("rngVolt").value;
+    $("vSpeed").textContent=$("rngSpeed").value;$("vThick").textContent=$("rngThick").value;
+    $("vPre").textContent=$("rngPre").value;$("vPass").textContent=$("rngPass").value;
+    $("vProbe").textContent=$("rngProbe").value;};
+  ["rngAmp","rngVolt","rngSpeed","rngThick","rngPre","rngPass","rngProbe"].forEach(id=>
+    $(id).addEventListener("input",()=>{sync();render();}));
+  ["selJoint","selMat"].forEach(id=>$(id).addEventListener("change",render));
+  $("btnPlay").addEventListener("click",()=>{
+    playing=!playing;$("btnPlay").textContent=playing?"⏸ 暫停":"▶ 電弧移動動畫";
+    if(playing){lastTs=0;tick(performance.now?performance.now():Date.now());}});
+  $("btnPresetLow").addEventListener("click",()=>{
+    $("rngAmp").value=120;$("rngVolt").value=20;$("rngSpeed").value=10;sync();render();});
+  $("btnPresetHigh").addEventListener("click",()=>{
+    $("rngAmp").value=300;$("rngVolt").value=30;$("rngSpeed").value=3.5;sync();render();});
+  sync();render();
+}
+bind();
+window.__app={besselK0,MATERIALS,thermalDiffusivity,heatInputPerLength,relativeThickness,
+  isThickPlate,t85Thick,t85Thin,coolingT85,rosenthalTemp,peakTemp,isothermHalfWidth,
+  thermalCycle,cycleMetrics,analyze,riskReport,getAnalysis:()=>analysis,readOpts};
+</script>
+</body></html>
